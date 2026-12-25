@@ -45,3 +45,18 @@ All runs used `--ple-io direct --vision dynamic --gpu 0` and kept `0.0 GiB` expe
 - On-GPU elastic KV tops out around `~5.1–5.3 GiB` on 12 GB VRAM once dense weights, reserve, and minimum expert-cache slots are accounted for.
 - Best pure on-GPU setups (no streaming): **`int8` at `262144` (256K)** or **`nvfp4` at `524288` (512K)**.
 - Full **1M (`1048576`)** native context works cleanly with `--kv nvfp4 --kv-resident 65536`, keeping max GPU KV at `1.9 GiB` and streaming overflow beyond 64K from pinned RAM (`cuda0=7.8 GiB`, `ram=17.4 GiB`).
+
+## Qwen4-35B-A3B `--kv-disk` test (`v0.11.0-ada.1`)
+
+Tested `Qwen4-35B-A3B-NVFP4.basalt` at full `1048576` context with `--kv int8 --kv-resident 65536 --kv-disk DIR --ple-io direct --vision dynamic --gpu 0` and conversation parking off (`conversation-cache-mib: 0`, `conversation-cache-disk-mib: 0` on the model entry). Note: `v0.11.0-ada.1` requires `uv sync` (`pillow 12.3.0` → `13.0.0`).
+
+- **Load:** `16.3s` (`cuda0=6.3 GiB`, `ram=16.8 GiB`, `0.0 GiB` experts on SSD, `26.84 GiB` RAM free, `815 MiB` VRAM free)
+- **KV & disk backing:** `direct_io=1`, `65536` of `1048576` cells per QSA layer in VRAM (`1.97 GiB` KV, `2481` expert cache slots = `4.09 GiB`), **`358.2 MiB` RAM ring+scales** (`16.60 MiB` pinned / `321.00 MiB` pageable / `0.03 MiB` VRAM, plus `20.63 MiB` pinned per-layer rings)
+- **Requests:**
+  - Short prompt (`29` tok): `"ready"`, **`147.5 tok/s`** decode (`13/13` drafts accepted, `54.8%` cache hit)
+  - Long needle prompt (`90,053` tok, `VOLCANO-742` placed ~82.5K tokens in): **`VOLCANO-742`**, **`4,927 tok/s`** prefill (`18.3s`), **`53.8 tok/s`** decode (`19/30` drafts accepted, `62.2%` cache hit)
+  - Follow-up (`90,082` tok = `90,049` reused + `33` read): **`VOLCANO-742`**, `0.2s` prompt read, **`78.9 tok/s`** decode (`16/28` drafts accepted, `80.7%` cache hit)
+- **Notes / quirks observed:**
+  - Conversation parking warns and skips cleanly as expected with `--kv-disk`.
+  - Scratch file uses `FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_DELETE_ON_CLOSE` (Windows `Get-ChildItem` shows `Length=0` while open; cleans up automatically on exit).
+  - Minor cosmetic log line: `engine.log` still prints `the slots' K/V streamed from RAM` even when `direct_io=1` `--kv-disk` is active.
