@@ -60,3 +60,15 @@ Tested `Qwen4-35B-A3B-NVFP4.basalt` at full `1048576` context with `--kv int8 --
   - Conversation parking warns and skips cleanly as expected with `--kv-disk`.
   - Scratch file uses `FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_DELETE_ON_CLOSE` (Windows `Get-ChildItem` shows `Length=0` while open; cleans up automatically on exit).
   - Minor cosmetic log line: `engine.log` still prints `the slots' K/V streamed from RAM` even when `direct_io=1` `--kv-disk` is active.
+
+### Deep dual-needle control (`247,569` tokens, `1M` ceiling, `kv-resident=65536`)
+
+Prompt: ~247.5K tokens with `CEDAR-318` early (~22K) and `VOLCANO-742` deep (~157K).
+
+| Mode | Prompt (`247,569` tok) | Decode | Needles | `cuda0` / `ram` |
+| --- | ---: | ---: | --- | --- |
+| `int8` + `--kv-disk` | `69.7s` (`3,554 tok/s`, decayed `6,268 → 3,563`) | **Timeout at layer 3** *(stalled ~11s at `pp=247565`)* | Failed (`end=error`) | `6.6 / 16.7 GiB` |
+| `int8` (pinned RAM) | `35.0s` (`7,071 tok/s`) | `74.3 tok/s` (`14/28` drafts, `56.7%` hit) | Pass (`CEDAR-318, VOLCANO-742`) | `6.7 / 16.7 GiB` |
+| `nvfp4` (pinned RAM) | `33.7s` (`7,343 tok/s`) | `75.7 tok/s` (`14/30` drafts, `58.4%` hit) | Pass (`CEDAR-318, VOLCANO-742`) | `6.9 / 16.7 GiB` |
+
+The layer-3 timeout is specific to `--kv-disk` (error text: `verify: timed out at layer 3; device plan: ring 3 published (entries: VRAM 7, peer 0, CPU 17), host flag 3`). Both pinned-RAM controls passed cleanly at ~2x the prefill speed.
